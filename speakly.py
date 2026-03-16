@@ -73,13 +73,15 @@ def ai_polish(text):
 - Убери слова-паразиты (эм, ну, короче, типа, как бы)
 - Английские слова, бренды и термины ВСЕГДА пиши латиницей (Speakly, YouTube, iPhone, app — НЕ кириллицей)
 - Если слово звучит как английское — пиши его на английском
+- Вместо длинного тире (—) используй короткое тире (-)
+- Букву ё заменяй на е (всегда пиши е вместо ё)
 - Сохрани смысл и стиль речи
 - Не добавляй ничего от себя
 - Верни ТОЛЬКО отредактированный текст, без пояснений
 
 Транскрипция: {text}"""}],
             },
-            timeout=10.0,
+            timeout=30.0,
         )
         if response.status_code == 200:
             data = response.json()
@@ -390,28 +392,33 @@ class Speakly:
             traceback.print_exc()
 
     def _paste_text(self, text):
-        """Вставка текста через AppleScript (clipboard + Cmd+V в одном вызове)."""
-        import subprocess
+        """Вставка текста — clipboard и Cmd+V на главном потоке."""
+        from PyObjCTools import AppHelper
 
-        # Экранируем кавычки для AppleScript
-        escaped = text.replace('\\', '\\\\').replace('"', '\\"')
+        def set_clipboard():
+            pb = NSPasteboard.generalPasteboard()
+            pb.clearContents()
+            pb.setString_forType_(text, NSPasteboardTypeString)
+            print(f"  📋 Буфер установлен", flush=True)
 
-        # Всё в одном AppleScript: установить буфер + вставить
-        script = f'''
-            set the clipboard to "{escaped}"
-            delay 0.3
-            tell application "System Events" to keystroke "v" using command down
-        '''
+        def send_cmd_v():
+            event_down = CGEventCreateKeyboardEvent(None, 0x09, True)
+            CGEventSetFlags(event_down, kCGEventFlagMaskCommand)
+            CGEventPost(kCGHIDEventTap, event_down)
+            time.sleep(0.05)
+            event_up = CGEventCreateKeyboardEvent(None, 0x09, False)
+            CGEventSetFlags(event_up, 0)
+            CGEventPost(kCGHIDEventTap, event_up)
+            print(f"  ⌨️  Cmd+V отправлен", flush=True)
 
-        result = subprocess.run(
-            ['osascript', '-e', script],
-            capture_output=True, text=True, timeout=10
-        )
+        def delayed_paste():
+            time.sleep(0.5)
+            AppHelper.callAfter(send_cmd_v)
 
-        if result.returncode == 0:
-            print(f"  ⌨️  Вставлено", flush=True)
-        else:
-            print(f"  ❌ osascript ошибка: {result.stderr.strip()}", flush=True)
+        # 1. Clipboard на главном потоке
+        AppHelper.callAfter(set_clipboard)
+        # 2. Через 0.5с Cmd+V тоже на главном потоке
+        threading.Thread(target=delayed_paste, daemon=True).start()
 
     def cleanup(self):
         self.is_recording = False
